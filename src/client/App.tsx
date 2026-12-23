@@ -35,10 +35,10 @@ const STORAGE_DISABLED_PROVIDERS = 'my-ip-info:disabled-providers';
 const STORAGE_EXPANDED_SECTIONS = 'my-ip-info:expanded-sections';
 
 export const App: React.FC = () => {
-  // Theme: default dark, persisted in localStorage
+  // Theme: default light, persisted in localStorage
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    if (typeof window === 'undefined') return 'dark';
-    return localStorage.getItem('my-ip-info:theme') === 'light' ? 'light' : 'dark';
+    if (typeof window === 'undefined') return 'light';
+    return localStorage.getItem('my-ip-info:theme') === 'dark' ? 'dark' : 'light';
   });
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
