@@ -33,10 +33,11 @@ const asString = (v: unknown): string | undefined =>
 const asNumber = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 
-function geoFromIpwho(data: Record<string, unknown>): GeoLocationInfo | undefined {
+function geoFromIpwho(data: Record<string, unknown>): (GeoLocationInfo & { connectionType?: string }) | undefined {
   if (data.success === false) return undefined;
   const conn = (data.connection ?? {}) as Record<string, unknown>;
   return {
+    connectionType: asString(conn.type),
     city: asString(data.city),
     region: asString(data.region),
     country: asString(data.country),
@@ -83,6 +84,27 @@ function parseIpApi(data: Record<string, unknown>): IpApiResult | null {
   };
 }
 
+function parseIpapiCo(data: Record<string, unknown>): { geo: GeoLocationInfo; org?: string; asn?: string } | null {
+  if (data.error) return null;
+  if (!asString(data.country_name) && !asString(data.city)) return null;
+  return {
+    geo: {
+      city: asString(data.city),
+      region: asString(data.region),
+      country: asString(data.country_name),
+      countryCode: asString(data.country_code),
+      latitude: asNumber(data.latitude),
+      longitude: asNumber(data.longitude),
+      postalCode: asString(data.postal),
+      timezone: asString(data.timezone),
+      asn: asString(data.asn),
+      asOrganization: asString(data.org),
+    },
+    org: asString(data.org),
+    asn: asString(data.asn),
+  };
+}
+
 export interface RiskInput {
   proxy?: boolean;
   hosting?: boolean;
@@ -109,7 +131,7 @@ export function computeRisk(input: RiskInput): LookupResponse['risk'] {
     score += 50;
     factors.push('Tor 出口特征');
   }
-  if (/(cloud|datacenter|data center|vps|dedicated server|colocation)/.test(haystack)) {
+  if (/(cloud|datacenter|data center|vps|dedicated server|colocation|google cloud|amazon|microsoft azure|alibaba cloud|tencent cloud|oracle cloud|digitalocean|linode|vultr|hetzner|ovh)/.test(haystack)) {
     score += 20;
     factors.push('数据中心特征');
   }
@@ -152,31 +174,37 @@ export async function lookupIp(
   const version = getIpVersion(ip);
   const isBogon = isBogonIp(ip);
 
-  const [ipwho, ipApi] = await Promise.all([
+  const [ipwho, ipApi, ipapiCo] = await Promise.all([
     fetchJson(`https://ipwho.is/${encodeURIComponent(ip)}`, fetchFn).catch(() => null),
     fetchJson(
       `https://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,message,country,countryCode,regionName,city,zip,lat,lon,timezone,isp,org,as,proxy,hosting,mobile,query`,
       fetchFn
     ).catch(() => null),
+    fetchJson(`https://ipapi.co/${encodeURIComponent(ip)}/json/`, fetchFn).catch(() => null),
   ]);
 
   const ipwhoGeo = ipwho ? geoFromIpwho(ipwho) : undefined;
   const parsedApi = ipApi ? parseIpApi(ipApi) : null;
+  const parsedCo = ipapiCo ? parseIpapiCo(ipapiCo) : null;
+  // ipwho.is reports connection.type: 'hosting' for datacenter IPs — use it
+  // when ip-api.com (the usual hosting/proxy source) is rate-limited/unreachable.
+  const ipwhoHosting = ipwhoGeo?.connectionType?.toLowerCase() === 'hosting';
 
   const defined = (g?: GeoLocationInfo): GeoLocationInfo =>
     g ? Object.fromEntries(Object.entries(g).filter(([, v]) => v !== undefined)) : {};
+  const { connectionType: _ct, ...ipwhoGeoClean } = ipwhoGeo ?? {};
   const geo: GeoLocationInfo | undefined =
     ipwhoGeo && (ipwhoGeo.country || ipwhoGeo.city)
-      ? { ...defined(parsedApi?.geo), ...defined(ipwhoGeo) }
-      : parsedApi?.geo || ipwhoGeo || cfGeo;
+      ? { ...defined(parsedApi?.geo), ...defined(parsedCo?.geo), ...defined(ipwhoGeoClean) }
+      : parsedApi?.geo || parsedCo?.geo || ipwhoGeoClean || cfGeo;
 
-  const org = ipwhoGeo?.asOrganization || parsedApi?.org || parsedApi?.isp;
+  const org = ipwhoGeo?.asOrganization || parsedApi?.org || parsedApi?.isp || parsedCo?.org;
   const risk = computeRisk({
     proxy: parsedApi?.proxy,
-    hosting: parsedApi?.hosting,
+    hosting: parsedApi?.hosting || ipwhoHosting,
     mobile: parsedApi?.mobile,
     org,
-    isp: parsedApi?.isp,
+    isp: parsedApi?.isp || parsedCo?.org,
     isBogon,
   });
 
@@ -190,8 +218,8 @@ export async function lookupIp(
     isp: parsedApi?.isp,
     org,
     sources: {
-      geo: ipwhoGeo ? 'ipwho.is' : parsedApi ? 'ip-api.com' : cfGeo ? 'cloudflare' : null,
-      risk: parsedApi ? 'ip-api.com' : null,
+      geo: ipwhoGeo ? 'ipwho.is' : parsedApi ? 'ip-api.com' : parsedCo ? 'ipapi.co' : cfGeo ? 'cloudflare' : null,
+      risk: parsedApi ? 'ip-api.com' : ipwhoHosting ? 'ipwho.is' : parsedCo ? 'ipapi.co' : null,
     },
     timestamp: new Date().toISOString(),
   };

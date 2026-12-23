@@ -92,3 +92,45 @@ describe('toolbox /api routes', () => {
     assert.equal((data.sources as Record<string, unknown>).risk, 'ip-api.com');
   });
 });
+
+// Regression: 2026-12-23 — ip-api.com rate-limited from the Worker egress, so
+// /api/lookup fell back to Cloudflare edge geo and scored a Google Cloud IP 0.
+// ipwho.is connection.type='hosting' must still flag it as IDC 机房.
+const mockFetchIpApiDown = (async (url: string) => {
+  if (url.startsWith('https://ipwho.is/')) {
+    return new Response(
+      JSON.stringify({
+        success: true,
+        ip: '34.80.124.91',
+        country: 'Taiwan',
+        country_code: 'TW',
+        region: 'Taipei',
+        city: 'Taipei',
+        latitude: 25.053,
+        longitude: 121.526,
+        postal: '110',
+        timezone: { id: 'Asia/Taipei' },
+        connection: { asn: 396982, org: 'Google LLC', isp: 'Google LLC', type: 'hosting' },
+      }),
+      { headers: { 'content-type': 'application/json' } }
+    );
+  }
+  // ip-api.com down / rate-limited, ipapi.co empty
+  return new Response('{}', { status: 429 });
+}) as unknown as typeof fetch;
+
+describe('lookup with ip-api.com unavailable', () => {
+  const app = createIpApp({ providerName: 'test', fetchFn: mockFetchIpApiDown });
+
+  it('flags ipwho.is hosting type as IDC 机房 instead of scoring 0', async () => {
+    const res = await app.request('https://ip.example.com/api/lookup?ip=34.80.124.91');
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as Record<string, unknown>;
+    assert.equal((data.geo as Record<string, unknown>).city, 'Taipei');
+    assert.equal((data.geo as Record<string, unknown>).asn, 'AS396982');
+    assert.equal((data.risk as Record<string, unknown>).hosting, true);
+    assert.equal((data.risk as Record<string, unknown>).score, 35);
+    assert.equal(data.type, 'IDC 机房');
+    assert.equal((data.sources as Record<string, unknown>).risk, 'ipwho.is');
+  });
+});
