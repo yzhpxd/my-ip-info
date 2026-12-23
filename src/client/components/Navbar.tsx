@@ -1,12 +1,4 @@
-import {
-  Globe,
-  History,
-  Menu,
-  RefreshCw,
-  Settings,
-  Shield,
-  X,
-} from 'lucide-react';
+import { Globe, History, Menu, Moon, RefreshCw, Settings, Shield, Sun, X } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 
@@ -18,6 +10,8 @@ interface NavbarProps {
   onOpenPrivacyModal?: () => void;
   activeEndpointsCount: number;
   historyCount?: number;
+  theme?: 'dark' | 'light';
+  onToggleTheme?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -28,6 +22,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenPrivacyModal,
   activeEndpointsCount,
   historyCount,
+  theme = 'dark',
+  onToggleTheme,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -52,10 +48,10 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
         <div className="brand-text">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className="brand-title">IP 信息</span>
+            <span className="brand-title">IPTest · IP 检测工具箱</span>
           </div>
           <p className="nav-subtitle" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            多源 IP 与网络连接智能
+            IP 归属地 · 双栈 · DNS / WebRTC 泄漏 · 分流测试
           </p>
         </div>
       </div>
@@ -63,6 +59,17 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="nav-actions">
         {/* Desktop actions: directly visible on wider screens */}
         <div className="nav-desktop-actions">
+          {onToggleTheme && (
+            <button
+              className="btn btn-ghost btn-icon"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+              type="button"
+              aria-label="切换主题"
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          )}
           <button
             className="btn btn-ghost"
             onClick={onOpenSettingsModal}
@@ -98,7 +105,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               </span>
             )}
           </button>
-
         </div>
 
         {/* Primary action: standalone on all screen sizes */}
@@ -125,7 +131,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             {isMenuOpen ? <X size={18} /> : <Menu size={18} />}
             {activeEndpointsCount > 0 && !isMenuOpen && (
-              <span className="nav-menu-dot" title={`${activeEndpointsCount} 个已启用的自定义 API`} />
+              <span
+                className="nav-menu-dot"
+                title={`${activeEndpointsCount} 个已启用的自定义 API`}
+              />
             )}
           </button>
 
@@ -137,6 +146,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-hidden="true"
               />
               <div className="nav-dropdown-menu" role="menu">
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    className="nav-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onToggleTheme();
+                    }}
+                  >
+                    {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+                    <span style={{ flex: 1 }}>
+                      {theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="nav-dropdown-item"
@@ -193,7 +218,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span>隐私政策</span>
                   </button>
                 )}
-
               </div>
             </>
           )}

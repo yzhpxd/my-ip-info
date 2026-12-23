@@ -37,6 +37,30 @@ export interface IpInfoResponse {
   headers?: ClientHeadersInfo;
 }
 
+export interface LookupRisk {
+  score: number; // 0-100, higher = more likely proxy/hosting
+  level: 'low' | 'medium' | 'high';
+  factors: string[];
+  vpn: boolean;
+  proxy: boolean;
+  tor: boolean;
+  relay: boolean;
+  hosting: boolean;
+}
+
+export interface LookupResponse {
+  ip: string;
+  version: IpVersion;
+  isBogon: boolean;
+  geo?: GeoLocationInfo;
+  risk: LookupRisk;
+  type?: string;
+  isp?: string;
+  org?: string;
+  sources: { geo: string | null; risk: string | null };
+  timestamp: string;
+}
+
 export interface CloudflareCfData {
   colo?: string;
   country?: string;

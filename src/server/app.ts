@@ -5,6 +5,7 @@ import { getIpVersion, isBogonIp } from '../shared/ip';
 import type { CloudflareCfData, IpInfoResponse } from '../shared/types';
 import { extractClientIp, extractCloudflareGeo } from './extractors';
 import { formatPlaintext, formatYaml, isCliRequest } from './formatters';
+import { isValidLookupTarget, lookupIp } from './geo';
 
 export interface CreateAppOptions {
   providerName?: string;
@@ -207,6 +208,55 @@ export function createIpApp(options: CreateAppOptions = {}) {
   });
 
   app.route('/api/v1', v1);
+
+  // ---- iptest-style toolbox APIs (no key, free public sources) ----
+  const api = new Hono();
+  const fetchImpl = options.fetchFn || fetch;
+
+  // GET /api/ip — visitor IP + geo (CF header + ipwho.is) + ASN
+  api.get('/ip', async (c: Context) => {
+    const clientIp = extractClientIp(c.req.raw.headers);
+    const cfGeo = extractCloudflareGeo(getCf(c));
+    const start = Date.now();
+    const result = await lookupIp(clientIp, fetchImpl, cfGeo);
+    c.header('X-Client-IP', clientIp);
+    return c.json({ ...result, detectedVia: 'cf-connecting-ip', latencyMs: Date.now() - start });
+  });
+
+  // GET /api/geo?ip= — geo for a given IP/domain (defaults to visitor)
+  api.get('/geo', async (c: Context) => {
+    const query = c.req.query('ip')?.trim();
+    const target = query || extractClientIp(c.req.raw.headers);
+    if (!isValidLookupTarget(target)) {
+      return c.json({ error: '请输入有效的 IP 或域名' }, 400);
+    }
+    const result = await lookupIp(target, fetchImpl, extractCloudflareGeo(getCf(c)));
+    if (!result.geo) return c.json({ error: '未查到该目标的地理位置' }, 404);
+    return c.json(result.geo);
+  });
+
+  // GET /api/lookup?ip= — geo + risk flags + composite score
+  api.get('/lookup', async (c: Context) => {
+    const query = c.req.query('ip')?.trim();
+    const target = query || extractClientIp(c.req.raw.headers);
+    if (!isValidLookupTarget(target)) {
+      return c.json({ error: '请输入有效的 IP 或域名' }, 400);
+    }
+    return c.json(await lookupIp(target, fetchImpl, extractCloudflareGeo(getCf(c))));
+  });
+
+  // GET /api/enrich?ip= — lookup plus raw source attribution
+  api.get('/enrich', async (c: Context) => {
+    const query = c.req.query('ip')?.trim();
+    const target = query || extractClientIp(c.req.raw.headers);
+    if (!isValidLookupTarget(target)) {
+      return c.json({ error: '请输入有效的 IP 或域名' }, 400);
+    }
+    const result = await lookupIp(target, fetchImpl, extractCloudflareGeo(getCf(c)));
+    return c.json({ ...result, cfGeo: extractCloudflareGeo(getCf(c)) ?? null });
+  });
+
+  app.route('/api', api);
 
   return app;
 }

@@ -1,12 +1,16 @@
 import type React from 'react';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ComparisonMatrix } from './components/ComparisonMatrix';
 import { DnsLeakCard } from './components/DnsLeakCard';
+import { DualStackCard } from './components/DualStackCard';
 import { ErrorBanner } from './components/ErrorBanner';
 import { HeroCard } from './components/HeroCard';
 import { HistoryModal } from './components/HistoryModal';
+import { LookupBar } from './components/LookupBar';
 import { Navbar } from './components/Navbar';
 import { PrivacyModal } from './components/PrivacyModal';
+import { ProxySplitCard } from './components/ProxySplitCard';
+import { RiskCard } from './components/RiskCard';
 import { SettingsModal } from './components/SettingsModal';
 import { WebRtcLeakCard } from './components/WebRtcLeakCard';
 import { useDnsLeak } from './hooks/useDnsLeak';
@@ -14,12 +18,10 @@ import { useIpHistory } from './hooks/useIpHistory';
 import { useMultiSourceIp } from './hooks/useMultiSourceIp';
 import { useWebRtcLeak } from './hooks/useWebRtcLeak';
 import { getCustomEndpointProviders, getSelfHostedProviders, PUBLIC_PROVIDERS } from './providers';
-import type { CustomEndpoint } from './types';
+import type { CustomEndpoint, LookupResponse } from './types';
 
 // WorldMap (Leaflet) is lazy-loaded so its ~140 KB stays out of the initial bundle.
-const WorldMap = lazy(() =>
-  import('./components/WorldMap').then((m) => ({ default: m.WorldMap }))
-);
+const WorldMap = lazy(() => import('./components/WorldMap').then((m) => ({ default: m.WorldMap })));
 
 interface ExpandedSections {
   matrix: boolean;
@@ -33,6 +35,23 @@ const STORAGE_DISABLED_PROVIDERS = 'my-ip-info:disabled-providers';
 const STORAGE_EXPANDED_SECTIONS = 'my-ip-info:expanded-sections';
 
 export const App: React.FC = () => {
+  // Theme: default dark, persisted in localStorage
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    return localStorage.getItem('my-ip-info:theme') === 'light' ? 'light' : 'dark';
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('my-ip-info:theme', theme);
+    } catch {}
+  }, [theme]);
+
+  // IP / domain lookup (visitor auto-lookup + manual query)
+  const [lookup, setLookup] = useState<LookupResponse | null>(null);
+  const [lookupLabel, setLookupLabel] = useState('');
+  const [lookupError, setLookupError] = useState('');
+  const visitorLookupDoneRef = useRef(false);
   // Load custom endpoints from localStorage
   const [customEndpoints, setCustomEndpoints] = useState<CustomEndpoint[]>(() => {
     if (typeof window === 'undefined') return [];
@@ -174,6 +193,21 @@ export const App: React.FC = () => {
   const leakResult = useWebRtcLeak();
   const dnsLeakResult = useDnsLeak(primaryGeo?.country, expandedSections.dns);
 
+  // Auto-fetch risk/geo lookup for the visitor's IPv4 once it is known.
+  useEffect(() => {
+    if (!primaryIpv4 || visitorLookupDoneRef.current) return;
+    visitorLookupDoneRef.current = true;
+    fetch(`/api/lookup?ip=${encodeURIComponent(primaryIpv4)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((data) => {
+        setLookup(data as LookupResponse);
+        setLookupLabel('当前出口 IP');
+      })
+      .catch(() => {
+        visitorLookupDoneRef.current = false;
+      });
+  }, [primaryIpv4]);
+
   const stunWanIp = leakResult.publicIps[0];
   const isWebRtcLeaked = Boolean(primaryIpv4 && stunWanIp && primaryIpv4 !== stunWanIp);
   const isDnsLeaked = dnsLeakResult.isLeaking;
@@ -233,6 +267,11 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-container">
+      <div className="aurora-blobs" aria-hidden="true">
+        <div className="aurora-blob aurora-blob-cyan" />
+        <div className="aurora-blob aurora-blob-violet" />
+        <div className="aurora-blob aurora-blob-fuchsia" />
+      </div>
       {/* Top Navbar */}
       <Navbar
         isRefreshing={isRefreshing}
@@ -242,6 +281,8 @@ export const App: React.FC = () => {
         onOpenPrivacyModal={() => setIsPrivacyModalOpen(true)}
         activeEndpointsCount={customEndpoints.filter((e) => e.enabled).length}
         historyCount={isHistoryEnabled ? history.length : undefined}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
       {/* Hero IP Overview Card */}
@@ -273,6 +314,25 @@ export const App: React.FC = () => {
         onViewDetails={() => handleOpenSection('matrix', 'comparison-matrix-card')}
       />
 
+      {/* IP / domain lookup */}
+      <LookupBar
+        onResult={(q, result) => {
+          setLookup(result);
+          setLookupLabel(`查询：${q}`);
+          setLookupError('');
+        }}
+        onError={(msg) => setLookupError(msg)}
+      />
+      {lookupError && (
+        <div
+          className="glass-card"
+          style={{ padding: '0.75rem 1rem', color: 'var(--text-rose)', fontSize: '0.875rem' }}
+        >
+          {lookupError}
+        </div>
+      )}
+      {lookup && <RiskCard lookup={lookup} label={lookupLabel} />}
+
       {/* Interactive Geolocation Convergence Map (with Location & ISP info) */}
       <Suspense
         fallback={
@@ -283,6 +343,18 @@ export const App: React.FC = () => {
       >
         <WorldMap results={resultsList} geo={primaryGeo} isInitialLoading={isInitialLoading} />
       </Suspense>
+
+      {/* Dual-stack + proxy split tests */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+          gap: '1.25rem',
+        }}
+      >
+        <DualStackCard />
+        <ProxySplitCard />
+      </div>
 
       {/* 3 Independent Collapsible Diagnostics Accordions */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -385,7 +457,6 @@ export const App: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span>由 Cloudflare Workers 提供支持</span>
         </div>
-
       </footer>
     </div>
   );
