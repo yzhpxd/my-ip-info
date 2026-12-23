@@ -134,3 +134,40 @@ describe('lookup with ip-api.com unavailable', () => {
     assert.equal((data.sources as Record<string, unknown>).risk, 'ipwho.is');
   });
 });
+
+// All three primary sources down — ipinfo.io org (AS396982 Google LLC) must
+// still flag the IP as hosting, and geo must not collapse to {}.
+const mockFetchOnlyIpinfo = (async (url: string) => {
+  if (url.startsWith('https://ipinfo.io/')) {
+    return new Response(
+      JSON.stringify({
+        ip: '34.80.124.91',
+        city: 'Taipei',
+        region: 'Taipei',
+        country: 'TW',
+        loc: '25.0530,121.5264',
+        org: 'AS396982 Google LLC',
+        postal: '110',
+        timezone: 'Asia/Taipei',
+      }),
+      { headers: { 'content-type': 'application/json' } }
+    );
+  }
+  return new Response('{}', { status: 429 });
+}) as unknown as typeof fetch;
+
+describe('lookup with only ipinfo.io reachable', () => {
+  const app = createIpApp({ providerName: 'test', fetchFn: mockFetchOnlyIpinfo });
+
+  it('flags a cloud org as IDC 机房 and keeps real geo', async () => {
+    const res = await app.request('https://ip.example.com/api/lookup?ip=34.80.124.91');
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as Record<string, unknown>;
+    assert.equal((data.geo as Record<string, unknown>).city, 'Taipei');
+    assert.equal((data.geo as Record<string, unknown>).asn, 'AS396982');
+    assert.equal((data.risk as Record<string, unknown>).hosting, true);
+    assert.equal((data.risk as Record<string, unknown>).score, 35);
+    assert.equal(data.type, 'IDC 机房');
+    assert.equal((data.sources as Record<string, unknown>).risk, 'ipinfo.io');
+  });
+});
